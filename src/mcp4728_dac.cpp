@@ -3,6 +3,7 @@
 Mcp4728Dac::Mcp4728Dac()
     : _i2cAddr(MCP4728_I2C_ADDR),
       _deviceFound(false),
+      _everFound(false),
       _lastI2cError(0),
       _currentThrottle(0.0f),
       _app1Volts(APP1_IDLE_VOLTS),
@@ -40,6 +41,9 @@ uint8_t Mcp4728Dac::pingDevice() {
     Wire.beginTransmission(_i2cAddr);
     _lastI2cError = Wire.endTransmission();
     _deviceFound = (_lastI2cError == 0);
+    if (_deviceFound) {
+        _everFound = true;
+    }
     return _lastI2cError;
 }
 
@@ -141,8 +145,23 @@ void Mcp4728Dac::writeFastDac(uint16_t dacA, uint16_t dacB) {
     uint8_t errB = Wire.endTransmission();
 
     if (errA != 0 || errB != 0) {
-        _lastI2cError = (errA != 0) ? errA : errB;
-        _deviceFound = false;
+        // Retry once on transient I2C bus glitch before marking device offline
+        Wire.beginTransmission(_i2cAddr);
+        Wire.write(0x40);
+        Wire.write((uint8_t)((dacA >> 8) & 0x0F));
+        Wire.write((uint8_t)(dacA & 0xFF));
+        errA = Wire.endTransmission();
+
+        Wire.beginTransmission(_i2cAddr);
+        Wire.write(0x42);
+        Wire.write((uint8_t)((dacB >> 8) & 0x0F));
+        Wire.write((uint8_t)(dacB & 0xFF));
+        errB = Wire.endTransmission();
+
+        if (errA != 0 || errB != 0) {
+            _lastI2cError = (errA != 0) ? errA : errB;
+            _deviceFound = false;
+        }
     }
 }
 

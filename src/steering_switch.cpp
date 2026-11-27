@@ -6,6 +6,7 @@ SteeringSwitchDecoder::SteeringSwitchDecoder()
       _pressStartTime(0),
       _lastRawSampleTime(0),
       _isLongPressReported(false),
+      _virtualResHold(false),
       _debouncedMainSw(false),
       _lastRawMainSw(false),
       _mainSwDebounceTime(0),
@@ -60,6 +61,12 @@ void SteeringSwitchDecoder::injectVirtualEvent(SteeringButton btn, ButtonEvent e
     s_virtualEvent.event = evt;
     s_virtualEvent.durationMs = (evt == ButtonEvent::LONG_PRESS_HOLD) ? 600 : 50;
     s_hasVirtualEvent = true;
+
+    if (btn == SteeringButton::RES_ACCEL && evt == ButtonEvent::LONG_PRESS_HOLD) {
+        _virtualResHold = true;
+    } else if (evt == ButtonEvent::RELEASED || btn == SteeringButton::CANCEL || btn == SteeringButton::SET_DECEL) {
+        _virtualResHold = false;
+    }
 }
 
 void SteeringSwitchDecoder::toggleVirtualMainSwitch() {
@@ -99,8 +106,43 @@ SwitchStateEvent SteeringSwitchDecoder::update() {
         _lastRawSampleTime = now;
     } else if ((now - _lastRawSampleTime) >= SW_DEBOUNCE_MS) {
         if (_currentRawButton != _debouncedButton) {
-            // Button pressed down
-            if (_debouncedButton == SteeringButton::NONE && _currentRawButton != SteeringButton::NONE) {
+            // Previous button released (either to NONE or directly to another button)
+            if (_debouncedButton != SteeringButton::NONE) {
+                uint32_t duration = now - _pressStartTime;
+                if (_currentRawButton == SteeringButton::NONE) {
+                    if (!_isLongPressReported && _debouncedButton != SteeringButton::CANCEL) {
+                        result.button = _debouncedButton;
+                        result.event = ButtonEvent::SHORT_PRESS;
+                        result.durationMs = duration;
+                    } else {
+                        result.button = _debouncedButton;
+                        result.event = ButtonEvent::RELEASED;
+                        result.durationMs = duration;
+                    }
+                    _debouncedButton = SteeringButton::NONE;
+                    return result;
+                } else {
+                    // Direct transition from one button to another (e.g. RES_ACCEL -> CANCEL/SET_DECEL)
+                    SteeringButton prevBtn = _debouncedButton;
+                    _debouncedButton = _currentRawButton;
+                    _pressStartTime = now;
+                    _isLongPressReported = false;
+
+                    if (_currentRawButton == SteeringButton::CANCEL) {
+                        result.button = SteeringButton::CANCEL;
+                        result.event = ButtonEvent::SHORT_PRESS;
+                        result.durationMs = 0;
+                        return result;
+                    } else if (prevBtn != SteeringButton::CANCEL) {
+                        result.button = prevBtn;
+                        result.event = ButtonEvent::RELEASED;
+                        result.durationMs = duration;
+                        return result;
+                    }
+                }
+            }
+            // Button pressed down from NONE
+            else if (_currentRawButton != SteeringButton::NONE) {
                 _pressStartTime = now;
                 _isLongPressReported = false;
 
@@ -110,19 +152,6 @@ SwitchStateEvent SteeringSwitchDecoder::update() {
                     result.event = ButtonEvent::SHORT_PRESS;
                     result.durationMs = 0;
                     return result;
-                }
-            }
-            // Button released
-            else if (_debouncedButton != SteeringButton::NONE && _currentRawButton == SteeringButton::NONE) {
-                uint32_t duration = now - _pressStartTime;
-                if (!_isLongPressReported && _debouncedButton != SteeringButton::CANCEL) {
-                    result.button = _debouncedButton;
-                    result.event = ButtonEvent::SHORT_PRESS;
-                    result.durationMs = duration;
-                } else {
-                    result.button = _debouncedButton;
-                    result.event = ButtonEvent::RELEASED;
-                    result.durationMs = duration;
                 }
             }
             _debouncedButton = _currentRawButton;
@@ -143,4 +172,8 @@ SwitchStateEvent SteeringSwitchDecoder::update() {
 
 bool SteeringSwitchDecoder::isCruiseMainActive() {
     return _debouncedMainSw;
+}
+
+bool SteeringSwitchDecoder::isResAccelHeld() const {
+    return (_debouncedButton == SteeringButton::RES_ACCEL) || _virtualResHold;
 }

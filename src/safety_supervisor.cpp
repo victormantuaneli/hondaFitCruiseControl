@@ -70,7 +70,11 @@ bool SafetySupervisor::isClutchDepressed() const {
 }
 
 float SafetySupervisor::readPhysicalPedalThrottle() {
-    uint16_t raw = analogRead(PIN_PEDAL_RAW_APP1_ADC);
+    uint32_t rawSum = 0;
+    for (int i = 0; i < 4; i++) {
+        rawSum += analogRead(PIN_PEDAL_RAW_APP1_ADC);
+    }
+    float raw = rawSum / 4.0f;
     float volts = (raw / 4095.0f) * 3.3f; // ESP32 3.3V reference
     _lastPedalVolts = volts;
 

@@ -38,6 +38,9 @@ public:
     // Checks the state of the mechanical latching CRUISE MAIN switch
     bool isCruiseMainActive();
 
+    // Returns true if RES_ACCEL is currently held (debounced or virtual debug hold)
+    bool isResAccelHeld() const;
+
     // Bench debug / simulation injection
     void injectVirtualEvent(SteeringButton btn, ButtonEvent evt);
     void toggleVirtualMainSwitch();
@@ -48,15 +51,16 @@ private:
     uint32_t _pressStartTime;
     uint32_t _lastRawSampleTime;
     bool _isLongPressReported;
+    bool _virtualResHold;
 
     // Latching switch debouncing
     bool _debouncedMainSw;
     bool _lastRawMainSw;
     uint32_t _mainSwDebounceTime;
 
-    // CAN bus inputs
-    bool _canMainSw;
-    SteeringButton _canButton;
+    // CAN bus inputs (written on Core 0, read on Core 1)
+    volatile bool _canMainSw;
+    volatile SteeringButton _canButton;
 
     SteeringButton sampleDiscreteButtons();
 };

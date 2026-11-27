@@ -86,16 +86,16 @@
 
 // Maximum throttle authority granted to cruise PID (Safety ceiling)
 // 0.0f = 0% throttle, 1.0f = 100% throttle
-#define CRUISE_MAX_THROTTLE_LIMIT   0.50f // Max 50% throttle authority to prevent runaway
+#define CRUISE_MAX_THROTTLE_LIMIT   0.85f // Max 85% throttle authority (allows holding/accelerating on hills)
 
 // Rate limiter: Asymmetric throttle slew (smooth ramp-up, brisk roll-off to prevent overshoot)
-#define MAX_THROTTLE_SLEW_UP        0.015f // Max +1.5% throttle per 50ms cycle (~30%/s max ramp-up)
+#define MAX_THROTTLE_SLEW_UP        0.020f // Max +2.0% throttle per 50ms cycle (~40%/s max ramp-up)
 #define MAX_THROTTLE_SLEW_DOWN      0.040f // Max -4.0% throttle per 50ms cycle (~80%/s rapid roll-off near target)
 #define MAX_THROTTLE_SLEW_PER_CYCLE 0.02f  // Fallback default
 
 // Active RES/ACCEL Button Acceleration (Simulates physical gas pedal depression)
-#define CRUISE_BTN_ACCEL_SLEW_CYCLE 0.008f // Progressive pedal depression per 50ms cycle (~16%/sec)
-#define CRUISE_BTN_ACCEL_MAX_THR    0.38f  // Target acceleration throttle authority (equivalent to spirited pass)
+#define CRUISE_BTN_ACCEL_SLEW_CYCLE 0.018f // Progressive pedal depression per 50ms cycle (~36%/sec)
+#define CRUISE_BTN_ACCEL_MAX_THR    0.75f  // Target acceleration throttle authority (stronger pass/accel)
 
 // ==============================================================================
 // 5. MCP4728 & ACCELERATOR PEDAL (APP) VOLTAGE MAPPING
@@ -122,16 +122,17 @@
 #define PID_KP                      0.040f // Proportional gain
 #define PID_KI                      0.010f // Integral gain
 #define PID_KD                      0.015f // Derivative / acceleration damping gain
-#define PID_INTEGRAL_MAX            0.25f  // Anti-windup limit for integral term
+#define PID_INTEGRAL_MAX            0.70f  // Anti-windup limit for integral term (allows holding speed on steep hills)
 #define PID_SAMPLE_TIME_MS          50     // 20 Hz control loop
 
 // Predictive Lead-in & Zone Parameters (Eliminates Overshoot)
-#define PID_INTEGRAL_ZONE_KMH       3.0f   // Only integrate when within +/- 3 km/h of target
+#define PID_INTEGRAL_ZONE_KMH       5.0f   // Only integrate when within +/- 5 km/h of target
 #define PID_LEAD_TIME_S             1.2f   // Lead time projection (seconds): anticipates arrival
 
 // ==============================================================================
 // 7. OTA (OVER-THE-AIR) UPDATE & WI-FI CONFIGURATION
 // ==============================================================================
+#define FW_VERSION                  "1.1.0"
 #define OTA_AP_SSID                 "HondaFit-Cruise-OTA"
 #define OTA_AP_PASSWORD             "cruisecontrol"  // Minimum 8 characters for WPA2
 #define OTA_HOSTNAME                "esp32-cruise"

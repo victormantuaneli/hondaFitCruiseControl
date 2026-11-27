@@ -29,12 +29,14 @@ public:
     float getVoutB() const { return _vOutB; }
 
     bool isDeviceFound() const { return _deviceFound; }
+    bool hasFaulted() const { return _everFound && !_deviceFound; }
     uint8_t pingDevice();
     static void scanBus();
 
 private:
     uint8_t _i2cAddr;
     bool _deviceFound;
+    bool _everFound;
     uint8_t _lastI2cError;
     float _currentThrottle;
     float _app1Volts;

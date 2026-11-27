@@ -57,6 +57,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <body>
   <h1>Cruise Control ESP32</h1>
   <p class="subtitle">Honda Fit / City Drive-by-Wire &bull; Atualização Remota OTA</p>
+  <p id="fwVersion" class="subtitle" style="margin-top:-14px;font-size:0.78rem;">Firmware: --</p>
 
   <div class="card">
     <h2>Status em Tempo Real</h2>
@@ -110,6 +111,9 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
           document.getElementById('mSpeed').innerText = data.speed.toFixed(1) + ' km/h';
           document.getElementById('mTarget').innerText = data.target.toFixed(1) + ' km/h';
           document.getElementById('mThrottle').innerText = (data.throttle * 100).toFixed(1) + ' %';
+          if (data.version) {
+            document.getElementById('fwVersion').innerText = 'Firmware: v' + data.version + ' (' + data.build + ')';
+          }
           
           let stateEl = document.getElementById('mState');
           let badgeClass = 'badge-off';
@@ -385,10 +389,10 @@ void OtaManager::handleStatusJson() {
     const char *state = _cruise ? _cruise->getStateString() : "OFF";
     bool safe = isSafeToUpdate();
 
-    char jsonBuf[256];
+    char jsonBuf[320];
     snprintf(jsonBuf, sizeof(jsonBuf),
-        "{\"state\":\"%s\",\"speed\":%.1f,\"target\":%.1f,\"throttle\":%.3f,\"safeToUpdate\":%s}",
-        state, speed, target, throttle, safe ? "true" : "false");
+        "{\"state\":\"%s\",\"speed\":%.1f,\"target\":%.1f,\"throttle\":%.3f,\"safeToUpdate\":%s,\"version\":\"%s\",\"build\":\"%s\"}",
+        state, speed, target, throttle, safe ? "true" : "false", FW_VERSION, __DATE__ " " __TIME__);
 
     _server.send(200, "application/json", jsonBuf);
 }

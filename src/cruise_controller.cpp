@@ -71,6 +71,10 @@ void CruiseController::update() {
             disengage(disengageReason);
             return;
         }
+        if (_dac.hasFaulted()) {
+            disengage(DisengageReason::SENSOR_FAULT);
+            return;
+        }
     }
 
     // 2. Main Switch Supervision
@@ -88,6 +92,17 @@ void CruiseController::update() {
 
     // 3. Process Steering Buttons
     handleInputs();
+
+    // Fail-safe: never allow button acceleration to stay latched if button is no longer held
+    // or if we left ACTIVE state (e.g. driver override occurred while holding RES/ACCEL)
+    if (_isButtonAccelerating && (_state != CruiseState::ACTIVE || !_switches.isResAccelHeld())) {
+        _isButtonAccelerating = false;
+        _targetSpeedKmh = constrain(currentSpeed, SPEED_MIN_ENGAGE_KMH, SPEED_MAX_ENGAGE_KMH);
+        _integralTerm = constrain(_currentThrottle * 0.7f, 0.05f, 0.50f);
+        _lastError = 0.0f;
+        Serial.printf("\n[CRUISE] RES/ACCEL solto (fail-safe)! Nova velocidade travada em %.1f km/h (Acelerador: %.1f%%)\n\n",
+                      _targetSpeedKmh, _currentThrottle * 100.0f);
+    }
 
     // 4. PID Execution & Driver Override (Mode A - Seamless Electronic Pass-Through)
     if (_state == CruiseState::ACTIVE || _state == CruiseState::OVERRIDE) {
@@ -167,14 +182,16 @@ void CruiseController::handleInputs() {
     if (evt.button == SteeringButton::SET_DECEL) {
         if (_state == CruiseState::STANDBY) {
             if (evt.event == ButtonEvent::SHORT_PRESS || evt.event == ButtonEvent::RELEASED) {
-                if (_safety.isSafeToEngage(currentSpeed, speedValid)) {
+                if (_dac.hasFaulted() && _dac.pingDevice() != 0) {
+                    Serial.println(F("[CRUISE] Cannot engage: DAC offline"));
+                } else if (_safety.isSafeToEngage(currentSpeed, speedValid)) {
                     _targetSpeedKmh = currentSpeed;
                     resetPid();
 
                     // Pre-match DAC to current pedal before relay switches over (seamless transition)
                     float currentPedal = _safety.readPhysicalPedalThrottle();
-                    _currentThrottle = constrain(currentPedal, 0.05f, 0.35f);
-                    _integralTerm = _currentThrottle;
+                    _currentThrottle = constrain(currentPedal, 0.05f, 0.70f);
+                    _integralTerm = constrain(_currentThrottle, 0.05f, PID_INTEGRAL_MAX);
                     _dac.setThrottle(_currentThrottle);
                     delay(5); // Allow DAC output to stabilize before closing relay contacts
 
@@ -204,13 +221,15 @@ void CruiseController::handleInputs() {
     if (evt.button == SteeringButton::RES_ACCEL) {
         if (_state == CruiseState::STANDBY && _targetSpeedKmh >= SPEED_MIN_ENGAGE_KMH) {
             if (evt.event == ButtonEvent::SHORT_PRESS || evt.event == ButtonEvent::RELEASED) {
-                if (_safety.isSafeToEngage(currentSpeed, speedValid)) {
+                if (_dac.hasFaulted() && _dac.pingDevice() != 0) {
+                    Serial.println(F("[CRUISE] Cannot engage: DAC offline"));
+                } else if (_safety.isSafeToEngage(currentSpeed, speedValid)) {
                     resetPid();
 
                     // Pre-match DAC to current pedal before relay switches over
                     float currentPedal = _safety.readPhysicalPedalThrottle();
-                    _currentThrottle = constrain(currentPedal, 0.05f, 0.35f);
-                    _integralTerm = _currentThrottle;
+                    _currentThrottle = constrain(currentPedal, 0.05f, 0.70f);
+                    _integralTerm = constrain(_currentThrottle, 0.05f, PID_INTEGRAL_MAX);
                     _dac.setThrottle(_currentThrottle);
                     delay(5);
 
@@ -219,6 +238,15 @@ void CruiseController::handleInputs() {
                     Serial.printf("[CRUISE] Resumed to %.1f km/h (Initial Thr: %.1f%%)\n", 
                                   _targetSpeedKmh, _currentThrottle * 100.0f);
                 }
+            }
+        } else if (evt.event == ButtonEvent::RELEASED && (_state == CruiseState::ACTIVE || _state == CruiseState::OVERRIDE)) {
+            if (_isButtonAccelerating) {
+                _isButtonAccelerating = false;
+                _targetSpeedKmh = constrain(currentSpeed, SPEED_MIN_ENGAGE_KMH, SPEED_MAX_ENGAGE_KMH);
+                _integralTerm = constrain(_currentThrottle * 0.7f, 0.05f, 0.50f);
+                _lastError = 0.0f;
+                Serial.printf("\n[CRUISE] RES/ACCEL solto! Nova velocidade travada em %.1f km/h (Acelerador: %.1f%%)\n\n",
+                              _targetSpeedKmh, _currentThrottle * 100.0f);
             }
         } else if (_state == CruiseState::ACTIVE) {
             if (evt.event == ButtonEvent::SHORT_PRESS) {
@@ -229,15 +257,6 @@ void CruiseController::handleInputs() {
                 if (!_isButtonAccelerating) {
                     _isButtonAccelerating = true;
                     Serial.println(F("[CRUISE] RES/ACCEL mantido: acelerando ativamente (pisada no pedal)..."));
-                }
-            } else if (evt.event == ButtonEvent::RELEASED) {
-                if (_isButtonAccelerating) {
-                    _isButtonAccelerating = false;
-                    _targetSpeedKmh = constrain(currentSpeed, SPEED_MIN_ENGAGE_KMH, SPEED_MAX_ENGAGE_KMH);
-                    _integralTerm = constrain(_currentThrottle, 0.05f, PID_INTEGRAL_MAX);
-                    _lastError = 0.0f;
-                    Serial.printf("\n[CRUISE] RES/ACCEL solto! Nova velocidade travada em %.1f km/h (Acelerador: %.1f%%)\n\n",
-                                  _targetSpeedKmh, _currentThrottle * 100.0f);
                 }
             }
         }
@@ -269,7 +288,7 @@ void CruiseController::computePid(float currentSpeed) {
     // 3. Conditional Integral with Anti-Windup Zone
     // Only integrate when within +/- PID_INTEGRAL_ZONE_KMH (3.0 km/h) of target!
     // When resuming from a lower speed (|error| > 3.0), do NOT wind up the integrator.
-    if (abs(error) <= PID_INTEGRAL_ZONE_KMH) {
+    if (fabsf(error) <= PID_INTEGRAL_ZONE_KMH) {
         _integralTerm += (PID_KI * error * dt);
         _integralTerm = constrain(_integralTerm, -PID_INTEGRAL_MAX, PID_INTEGRAL_MAX);
     } else {
